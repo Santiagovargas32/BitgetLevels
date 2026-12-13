@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "120",
   "name": "Bitget Levels",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Gestiona niveles de precio en el gráfico de futuros BTCUSDT de Bitget.",
   "permissions": ["storage", "alarms"],
   "optional_host_permissions": ["https://api.bitget.com/*"],
