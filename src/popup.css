@@ -1,0 +1,14 @@
+body { margin: 0; background: #10191e; color: #f0f7fc; font: 14px/1.45 system-ui; width: 315px }
+main { padding: 18px }
+header, div { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+small { color: #64e8ca; letter-spacing: .12em }
+h1 { font-size: 20px; margin: 16px 0 4px }
+p { margin: 2px 0; color: #b6c8d1 }
+#status { background: #1b2b30; border-left: 3px solid #e82ca1; padding: 9px; margin: 14px 0 }
+input, button { padding: 10px; font: inherit; border-radius: 6px; border: 1px solid #45565e; background: #172229; color: inherit }
+input { width: 100%; box-sizing: border-box; margin: 6px 0 12px; font-size: 17px }
+button { cursor: pointer; font-weight: 600 }
+#save { flex: 1; background: #64e8ca; color: #10191e }
+button:disabled { opacity: .44; cursor: default }
+#error { color: #ffc286; margin-top: 8px }
+#error:empty { display: none }
