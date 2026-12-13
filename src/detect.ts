@@ -51,7 +51,7 @@ function chartApi(frame: HTMLIFrameElement, swap: boolean): ChartApi | undefined
       widget?._iFrame === frame) return widget
 }
 
-export function inspect(price: number) {
+export function inspect() {
   const info = { method: 'Sin API', symbol: '—', interval: '—', reason: 'Esperando Financial Chart' }
   let live: LiveChart | undefined
   let target: Target | null = null
@@ -88,7 +88,7 @@ export function inspect(price: number) {
     if (range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.to > range.from &&
         from > 0 && to > from && Number.isFinite(to)) {
       target = { chart: c, frame, time: Math.floor((from + to) / 2),
-        inRange: price >= range.from && price <= range.to }
+        range }
       info.reason = 'Last Price · tick 0.1'
     }
   } catch {

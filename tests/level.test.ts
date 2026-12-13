@@ -1,39 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { Level, validPrice, type Chart, type Target, type Point } from '../src/level.ts'
+import { Levels, type Chart, type Target, type Point } from '../src/level.ts'
+import { validPrice, initialStyle, scope, type Drawing } from '../src/model.ts'
 import { compatible } from '../src/detect.ts'
-
-function shape(price: number) {
-  return {
-    price,
-    getPoints() { return [{ price: this.price, time: 100 }] },
-    setPoints([point]: Point[]) { this.price = point!.price },
-    getProperties: () => ({ text: 'EX-TEST', showLabel: true, showPrice: true }),
-    isSavingEnabled: () => false, isSelectionEnabled: () => false, isUserEditEnabled: () => false
-  }
-}
-
-function fixture(delay = Promise.resolve()) {
-  const manual = shape(47850.1)
-  const shapes = new Map([['manual', manual]])
-  let creates = 0
-  const chart: Chart = {
-    getAllShapes: () => Array.from(shapes.keys(), id => ({ id, name: 'horizontal_line' })),
-    getShapeById: id => shapes.get(id)!,
-    async createShape(point, config) {
-      assert.equal(config.lock && config.disableSave && config.disableUndo && config.disableSelection, true)
-      assert.equal(config.shape, 'horizontal_line')
-      const id = String(++creates)
-      await delay
-      shapes.set(id, shape(point.price))
-      return id
-    },
-    removeEntity(id) { assert.notEqual(id, 'manual'); shapes.delete(id) }
-  }
-  const target = { chart, frame: {}, time: 100, inRange: true }
-  return { target, shapes, manual }
-}
+import { request, status } from '../src/protocol.ts'
 
 test('precio positivo decimal exacto, sin redondeo ni notación exponencial', () => {
   for (const p of ['0.1','47850.1','999999999','1.0']) assert.ok(validPrice(p))
@@ -74,84 +45,169 @@ test('trade-swap exige el ticker de Last Price y la ruta del mismo contrato', ()
   }
 })
 
-test('actualiza en sitio, resiste refrescos y solo retira su instancia', async () => {
-  const { target, shapes, manual } = fixture()
-  const level = new Level(() => target)
-  await Promise.all(Array.from({length:10}, () => level.request('47850.1')))
-  assert.equal(shapes.size, 2)
-  target.inRange = false
-  await level.request('47850.2')
-  assert.equal(level.status, 'Fuera de rango')
-  assert.equal(shapes.get('1')?.price, 47850.2)
-  await level.request(null)
-  assert.deepEqual([...shapes.values()], [manual])
-  assert.equal(manual.price, 47850.1)
+function line(id = 'm-a', price = '47850.1'): Drawing {
+  return { ...scope, id, price, name: id, style: { ...initialStyle }, kind: 'manual' }
+}
+
+function shape(price: number, props: Record<string, unknown> = {}) {
+  return {
+    price, writes: 0, props,
+    getPoints() { return [{ price: this.price, time: 100 }] },
+    setPoints([point]: Point[]) { this.price = point!.price; this.writes++ },
+    getProperties() { return this.props },
+    setProperties(p) { Object.assign(this.props, p); this.writes++ },
+    isSavingEnabled: () => false, isSelectionEnabled: () => false, isUserEditEnabled: () => false
+  }
+}
+
+function fixture(create = Promise.resolve(), remove = Promise.resolve()) {
+  const manual = shape(47850.1)
+  const shapes = new Map([['manual', manual]])
+  let creates = 0
+  const chart: Chart = {
+    getAllShapes: () => Array.from(shapes.keys(), id => ({ id, name: 'horizontal_line' })),
+    getShapeById: id => shapes.get(id)!,
+    async createShape(point, config) {
+      assert.equal(config.lock && config.disableSave && config.disableUndo && config.disableSelection, true)
+      assert.equal(config.shape, 'horizontal_line')
+      const id = String(++creates)
+      if (id === '1') await create
+      shapes.set(id, shape(point.price, { ...config.overrides, text: config.text }))
+      return id
+    },
+    async removeEntity(id, options) {
+      assert.ok(options.disableUndo)
+      assert.notEqual(id, 'manual')
+      await remove
+      shapes.delete(id)
+    }
+  }
+  const target = { chart, frame: {}, time: 100, range: { from: 45000, to: 48000 } }
+  let current: Target | null = target
+  const levels = new Levels(() => levels.sync(current))
+  async function send(seq: number, lines: Drawing[], next: Target | null = current) {
+    levels.request(seq, lines)
+    current = next
+    const result = levels.sync(current)
+    await levels.settled()
+    return result
+  }
+  return { target, shapes, manual, send, levels }
+}
+
+test('mismo precio, diez cambios rápidos y sondeos sin reescribir lo intacto', async () => {
+  const { shapes, manual, send, levels } = fixture()
+  const b = line('m-b')
+  await send(1, [line(), b])
+  await Promise.all(Array.from({ length: 10 }, (_,i) => send(i+2,[line('m-a',String(i+1)),b])))
+  for (let i=0; i<10; i++) await send(1,[])
+  assert.equal(shapes.size, 3)
+  assert.equal(shapes.get('1').price,10)
+  assert.equal(shapes.get('2').writes,0)
+  assert.equal((await send(12,[line('m-a','10'), b])).states[0].state,'Fuera de rango')
+  await send(13,[b])
+  await levels.settled()
+  assert.deepEqual([...shapes.keys()],['manual','2'])
+  assert.equal(manual.writes,0)
 })
 
-test('una respuesta tardía del marco anterior se retira antes de crear en el nuevo', async () => {
-  const deferred = Promise.withResolvers<void>()
-  const old = fixture(deferred.promise), fresh = fixture()
-  let current = old.target
-  const level = new Level(() => current)
-  const pending = level.request('1')
-  current = fresh.target
-  await level.request('2')
-  deferred.resolve()
+test('creación tardía de otro marco y reentrada sin duplicados', async () => {
+  const d = Promise.withResolvers<void>()
+  const old = fixture(d.promise), fresh = fixture()
+  const pending = old.send(1,[line()])
+  void old.send(2,[line('m-a','2')], fresh.target)
+  d.resolve()
   await pending
-  assert.deepEqual([...old.shapes.values()], [old.manual])
-  assert.deepEqual([...fresh.shapes.keys()], ['manual','1'])
-  assert.equal(fresh.shapes.get('1')?.price, 2)
+  await old.levels.settled()
+  assert.deepEqual([...old.shapes.values()],[old.manual])
+  assert.deepEqual([...fresh.shapes.keys()],['manual','1'])
+  assert.equal(fresh.shapes.get('1').price,2)
 })
 
-test('cancelar durante createShape no deja residuos', async () => {
-  const deferred = Promise.withResolvers<void>()
-  const { target, shapes } = fixture(deferred.promise)
-  const level = new Level(() => target)
-  const pending = level.request('1')
-  await level.request(null)
-  deferred.resolve()
+test('ocultar o borrar durante alta, reactivar durante retirada sin bloquear otros IDs', async () => {
+  const d = Promise.withResolvers<void>(), r = Promise.withResolvers<void>()
+  const { shapes, send, levels } = fixture(d.promise,r.promise)
+  const b = line('m-b')
+  const pending = send(1,[line(),b])
+  void send(2,[b])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(shapes.has('2'))
+  d.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  void send(3,[line('m-a','9'),b])
+  r.resolve()
   await pending
-  assert.deepEqual([...shapes.keys()], ['manual'])
+  await levels.settled()
+  assert.deepEqual([...shapes.keys()],['manual','2','3'])
+  assert.equal(shapes.get('3').price,9)
 })
 
-test('sin acceso espera, suspende y recupera una sola línea', async () => {
-  const { target, shapes } = fixture()
-  let current: Target | null = null
-  const level = new Level(() => current)
-  await level.request('1')
-  assert.equal(level.status, 'Suspendida')
-  current = target
-  await level.refresh()
-  assert.equal(shapes.size, 2)
-  current = null
-  await level.refresh()
-  assert.equal(shapes.size, 1)
-  current = target
-  await level.refresh()
-  assert.equal(shapes.size, 2)
-})
-
-test('un ID reutilizado no autoriza a eliminar otra línea', async () => {
-  const { target, shapes } = fixture()
-  const level = new Level(() => target)
-  await level.request('1')
+test('sin acceso suspende, recupera y no retira IDs reciclados', async () => {
+  const { target, shapes, send } = fixture()
+  assert.equal((await send(1,[line()],null)).states[0].state,'Suspendida')
+  await send(2,[line()],target)
+  assert.equal(shapes.size,2)
+  await send(3,[line()],null)
+  assert.equal(shapes.size,1)
+  await send(4,[line()],target)
   const user = shape(1)
-  shapes.set('1',user)
-  await level.request(null)
-  assert.equal(shapes.get('1'),user)
+  shapes.set('2',user)
+  await send(5,[])
+  assert.equal(shapes.get('2'),user)
+  assert.equal(user.writes,0)
 })
 
 test('al cambiar de símbolo el inventario oculta BTC pero su ID sigue vivo', async () => {
-  const { target, shapes } = fixture()
-  let btc = true
-  const all = target.chart.getAllShapes
-  target.chart.getAllShapes = () => btc ? all() : []
-  const level = new Level(() => btc ? target : null)
-  await level.request('47850.1')
-  btc = false
-  await level.refresh()
-  assert.deepEqual([...shapes.keys()], ['manual'])
-  btc = true
-  await level.refresh()
-  assert.equal(shapes.size, 2)
+  const { target, shapes, send } = fixture()
+  await send(1,[line()])
+  target.chart.getAllShapes = () => []
+  await send(2,[line()],null)
+  assert.deepEqual([...shapes.keys()],['manual'])
+  await send(3,[line()],target)
+  assert.equal(shapes.size,2)
+})
+
+test('setProperties actualiza, si se ignora recrea solo el ID afectado', async () => {
+  const { shapes, send, levels } = fixture()
+  const a = line(), b = line('m-b')
+  await send(1,[a,b])
+  a.name = 'Soporte'
+  a.style.width = 3
+  await send(2,[a,b])
+  assert.equal(shapes.get('1').props.text,'Soporte')
+  assert.equal(shapes.get('1').props.linewidth,3)
+  shapes.get('1').setProperties = () => {}
+  a.style.stroke = 2
+  await send(3,[a,b])
+  await levels.settled()
+  assert.deepEqual([...shapes.keys()],['manual','2','3'])
+  assert.equal(shapes.get('3').props.linestyle,2)
+  assert.equal(shapes.get('2').writes,0)
+})
+
+test('estilo imposible se comunica sin bucle de recreación', async () => {
+  const { target, shapes, send } = fixture()
+  const create = target.chart.createShape
+  target.chart.createShape = async (...args) => {
+    const id = await create(...args)
+    shapes.get(id).props.linewidth = 9
+    shapes.get(id).setProperties = undefined
+    return id
+  }
+  await send(1,[line()])
+  for (let i=0;i<5;i++) assert.equal((await send(2,[line()])).states[0].state,'Estilo incompatible')
+  assert.deepEqual([...shapes.keys()],['manual'])
+})
+
+test('puente versionado, limitado y asociado a IDs y revisión vigentes', () => {
+  const packet = { version: 1, seq: 4, lines: Array.from({length:64},(_,i) => line('m-'+i)) }
+  assert.deepEqual(request(JSON.stringify(packet)),packet)
+  for (const bad of [{version:2},{seq:-1},{lines:[line(),line()]},{lines:[{...line(),source:'MARK'}]},
+    {lines:[line('x')]},{lines:[line('m-a','1.22')]},{lines:Array(74).fill(line())}])
+    assert.equal(request(JSON.stringify({...packet,...bad})),undefined)
+  const report = {version:1,seq:4,method:'API',symbol:'BTCUSDT',interval:'60',reason:'OK',ready:true,cleanup:false,
+    states:packet.lines.map(l=>({id:l.id,state:'Sincronizada'}))}
+  assert.deepEqual(status(JSON.stringify(report),packet),report)
+  for (const bad of [{seq:3},{states:[]},{states:Array(64).fill(report.states[0])},{reason:'x'.repeat(20000)}])
+    assert.equal(status(JSON.stringify({...report,...bad}),packet),undefined)
 })

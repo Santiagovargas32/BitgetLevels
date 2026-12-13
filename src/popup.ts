@@ -1,4 +1,4 @@
-import { validPrice } from './level.ts'
+import { validPrice } from './model.ts'
 
 const el = (id: string) => document.getElementById(id)!
 const input = el('price') as HTMLInputElement

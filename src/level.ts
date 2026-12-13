@@ -1,8 +1,15 @@
+import type { Drawing } from './model.ts'
+import type { State } from './protocol.ts'
+
 export type Point = { price: number; time: number }
+type Properties = {
+  text: string; linecolor: string; textcolor: string; linewidth: number; linestyle: number
+}
 export interface Shape {
   getPoints(): Point[]
   setPoints(points: Point[]): void
-  getProperties(): { text: string; showPrice: boolean; showLabel?: boolean }
+  getProperties(): Properties & { showPrice: boolean; showLabel?: boolean }
+  setProperties?(values: Properties): void
   isSavingEnabled(): boolean
   isUserEditEnabled(): boolean
   isSelectionEnabled(): boolean
@@ -10,33 +17,32 @@ export interface Shape {
 
 export interface Chart {
   getAllShapes(): { id: string; name: string }[]
-  createShape(point: Point, config: typeof options): Promise<string> | string
+  createShape(point: Point, config: ReturnType<typeof options>): Promise<string> | string
   getShapeById(id: string): Shape
-  removeEntity(id: string, options: { disableUndo: boolean }): void
+  removeEntity(id: string, options: { disableUndo: boolean }): void | Promise<void>
 }
 
-const options = {
-  shape: 'horizontal_line', text: 'EX-TEST', lock: true, disableSave: true,
-  disableSelection: true, disableUndo: true,
-  overrides: { showLabel: true, showPrice: true, linecolor: '#e82ca1', textcolor: '#e82ca1', linewidth: 2 }
+function properties(l: Drawing): Properties {
+  return { text: l.name, linecolor: l.style.color, textcolor: l.style.color,
+    linewidth: l.style.width, linestyle: l.style.stroke }
 }
 
-// BTCUSDT only. Refuse changes in tick specification until revalidated.
-export function validPrice(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{1,9}(\.\d)?$/.test(value) && Number(value) > 0
+function options(l: Drawing) {
+  const { text, ...style } = properties(l)
+  return { shape: 'horizontal_line', text, lock: true, disableSave: true,
+    disableSelection: true, disableUndo: true, overrides: { showLabel: true, showPrice: true, ...style } }
 }
 
 export interface Target {
   chart: Chart
   frame: object
   time: number
-  inRange: boolean
+  range: { from: number; to: number }
 }
 
 type Owned = { chart: Chart; frame: object; id: string; shape: Shape }
 
-// getAllShapes only lists the active symbol. A hidden BTC drawing can
-// still be addressed and deleted by ID while ETH is on screen.
+// A BTC drawing can remain addressable while absent from ETH's inventory.
 function stillOwned(o: Owned): boolean {
   try {
     return o.chart.getShapeById(o.id) === o.shape
@@ -46,94 +52,149 @@ function stillOwned(o: Owned): boolean {
   }
 }
 
-export class Level {
-  private owned?: Owned | undefined
-  private busy = false
-  private pending = false
-  private price: string | null = null
-  status = 'Sin línea'
+function matches(s: Shape, want: Properties) {
+  const p = s.getProperties()
+  return p.text === want.text && p.linewidth === want.linewidth && p.linestyle === want.linestyle &&
+    p.linecolor?.toLowerCase() === want.linecolor.toLowerCase() &&
+    p.textcolor?.toLowerCase() === want.textcolor.toLowerCase()
+}
 
-  private readonly detect: (price: number) => Target | null
+function locked(s: Shape) {
+  const p = s.getProperties()
+  return p.showPrice && p.showLabel !== false && !s.isSavingEnabled() &&
+    !s.isUserEditEnabled() && !s.isSelectionEnabled()
+}
 
-  constructor(detect: (price: number) => Target | null) { this.detect = detect }
+class Slot {
+  owned?: Owned | undefined
+  pending?: Promise<void> | undefined
+  state: State = 'Suspendida'
+  private generation = 0
+  private chart: Chart | undefined
+  private frame: object | undefined
+  private incompatible = ''
+  private fresh = ''
 
-  request(value: string | null) {
-    if (value !== null && !validPrice(value)) return
-    this.price = value
-    return this.refresh()
+  sync(line: Drawing | undefined, target: Target | null, wake: () => void) {
+    if (target?.chart !== this.chart || target?.frame !== this.frame || !line) {
+      this.generation++
+      this.chart = target?.chart
+      this.frame = target?.frame
+      this.incompatible = ''
+    }
+    if ((!target || !line) && this.state !== 'Error de API') this.state = 'Suspendida'
+    if (this.pending) return
+    const generation = this.generation
+    const previous = this.owned
+    // Each ID has its own queue. One delayed API call cannot stall other lines.
+    this.pending = this.apply(line, target, generation).catch(() => {
+      this.state = 'Error de API'
+    }).finally(() => {
+      this.pending = undefined
+      if (generation !== this.generation || (this.owned !== previous && this.state !== 'Error de API')) wake()
+    })
   }
 
-  private remove() {
+  private async remove() {
     const o = this.owned
     if (!o) return
     if (stillOwned(o)) {
-      o.chart.removeEntity(o.id, { disableUndo: true })
+      await o.chart.removeEntity(o.id, { disableUndo: true })
       if (stillOwned(o)) throw Error()
     }
     this.owned = undefined
+    this.fresh = ''
   }
 
-  private async reconcile() {
-    const price = Number(this.price)
-    const target = price ? this.detect(price) : null
-    if (!target || target.chart !== this.owned?.chart || target.frame !== this.owned.frame) this.remove()
-    if (!target) {
-      this.status = price ? 'Suspendida' : 'Sin línea'
+  private async apply(line: Drawing | undefined, target: Target | null, generation: number) {
+    if (this.owned && !stillOwned(this.owned)) this.owned = undefined
+    if (this.owned && (!line || !target || target.chart !== this.owned.chart || target.frame !== this.owned.frame)) {
+      await this.remove()
       return
     }
-
-    const { chart, frame, time } = target
-    if (this.owned && !stillOwned(this.owned)) this.owned = undefined
+    if (!line || !target) return
+    const { chart, frame, time, range } = target
+    const price = Number(line.price)
+    const want = properties(line)
+    const key = JSON.stringify(want)
+    if (this.incompatible === key) {
+      this.state = 'Estilo incompatible'
+      await this.remove()
+      return
+    }
+    this.incompatible = ''
     if (!this.owned) {
-      const before = chart.getAllShapes()
-      this.status = 'Creando…'
-      const id = await chart.createShape({ time, price }, options)
-      if (!id || before.some(s => s.id === id)) throw Error()
-      this.owned = { chart, frame, id, shape: chart.getShapeById(id) }
-      const current = this.detect(Number(this.price))
-      if (current?.chart !== chart || current.frame !== frame || !this.price) {
-        this.remove()
-        this.status = this.price ? 'Suspendida' : 'Sin línea'
+      const before = new Set(chart.getAllShapes().map(s => s.id))
+      this.state = 'Creando…'
+      const id = await chart.createShape({ time, price }, options(line))
+      if (!id || before.has(id)) throw Error()
+      const shape = chart.getShapeById(id)
+      // Refuse to claim a user drawing if the ID was recycled during creation.
+      if (!shape || shape.isUserEditEnabled() || shape.isSavingEnabled()) throw Error()
+      this.owned = { chart, frame, id, shape }
+      this.fresh = key
+      if (generation !== this.generation) await this.remove()
+      return // The next shared inspection revalidates the target after await.
+    }
+
+    const o = this.owned
+    const s = o.shape
+    if (!locked(s)) {
+      await this.remove()
+      throw Error()
+    }
+    if (!matches(s, want)) {
+      try {
+        if (stillOwned(o)) s.setProperties?.(want)
+      } catch { /* Older APIs may only accept creation overrides. */ }
+      if (!stillOwned(o)) throw Error()
+      if (!matches(s, want)) {
+        if (this.fresh === key) {
+          this.incompatible = key
+          this.state = 'Estilo incompatible'
+        } else this.state = 'Creando…'
+        await this.remove()
         return
       }
     }
+    this.fresh = ''
+    const point = s.getPoints()[0]
+    if (point && point.price !== price && stillOwned(o)) s.setPoints([{ ...point, price }])
+    if (!stillOwned(o) || !locked(s) || s.getPoints()[0]?.price !== price) {
+      await this.remove()
+      throw Error()
+    }
+    this.state = price >= range.from && price <= range.to ? 'Sincronizada' : 'Fuera de rango'
+  }
+}
 
-    const { shape, id } = this.owned
-    if (chart.getShapeById(id) !== shape) {
-      this.owned = undefined
-      throw Error()
-    }
-    const props = shape.getProperties()
-    const point = shape.getPoints()[0]
-    // TT 31 renders text without returning showLabel. TT 29 reports it explicitly.
-    if (!point || props.text !== options.text || !props.showPrice || props.showLabel === false ||
-        shape.isSavingEnabled() || shape.isUserEditEnabled() || shape.isSelectionEnabled()) {
-      this.remove()
-      throw Error()
-    }
-    if (point.price !== price) shape.setPoints([{ ...point, price }])
-    if (shape.getPoints()[0]?.price !== price) {
-      this.remove()
-      throw Error()
-    }
-    this.status = target.inRange ? 'Sincronizada' : 'Fuera de rango'
+export class Levels {
+  private slots = new Map<string, Slot>()
+  private lines = new Map<string, Drawing>()
+  private seq = -1
+  private wake: () => void
+
+  constructor(wake: () => void) { this.wake = wake }
+
+  request(seq: number, lines: Drawing[]) {
+    if (seq <= this.seq) return
+    this.seq = seq
+    this.lines = new Map(lines.map(l => [l.id, l]))
   }
 
-  async refresh() {
-    if (this.busy) {
-      this.pending = true
-      return
+  sync(target: Target | null) {
+    for (const id of this.lines.keys()) if (!this.slots.has(id)) this.slots.set(id, new Slot())
+    for (const [id, slot] of this.slots) {
+      const line = this.lines.get(id)
+      if (!line && !slot.owned && !slot.pending) this.slots.delete(id)
+      else slot.sync(line, target, this.wake)
     }
-    this.busy = true
-    try {
-      do {
-        this.pending = false
-        await this.reconcile()
-      } while (this.pending)
-    } catch {
-      this.status = 'Error de API · comprobar gráfico'
-    } finally {
-      this.busy = false
+    return {
+      seq: this.seq,
+      states: Array.from(this.lines.keys(), id => ({ id, state: this.slots.get(id)!.state })),
+      cleanup: Array.from(this.slots).some(([id,s]) => !this.lines.has(id) && s.state === 'Error de API')
     }
   }
+
+  async settled() { await Promise.all(Array.from(this.slots.values(), s => s.pending)) }
 }
