@@ -4,23 +4,43 @@ import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { prepare } from './permission.mjs'
+import { alarmName, permission } from '../src/sync.ts'
+import { candlesURL } from '../src/client.ts'
+import { day, midnight } from '../src/calendar.ts'
+import { calculate } from '../src/candles.ts'
 import { prefsKey, marketKey } from '../src/model.ts'
 import { popup } from './popup.mjs'
 
-const dir = resolve('dist')
+
 const swap = process.argv.includes('--trade-swap')
 const browser = process.env.BRAVE_PATH
 await mkdir('.local',{recursive:true})
-const profile = await mkdtemp(resolve(tmpdir(),'bitget-levels-'))
-let ctx, page, box, frame
+const root = await mkdtemp(resolve(tmpdir(),'bitget-levels-'))
+let ctx, page, box, frame, setup, calls = 0
 async function launch() {
-  ctx = await chromium.launchPersistentContext(profile, {
-    ...(browser ? { executablePath: browser } : { channel: 'chromium' }),
-    headless: true, chromiumSandbox: true, locale: 'en-US',
-    viewport: { width: 1700, height: 1050 }, deviceScaleFactor: 1,
-    args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir]
+  setup ??= await prepare(root,browser)
+  ctx = await chromium.launchPersistentContext(setup.profile, {
+    ...setup.options, viewport: { width: 1700, height: 1050 }, deviceScaleFactor: 1
   })
+  const sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker',{timeout:10000})
+  assert.deepEqual(await sw.evaluate(()=>chrome.runtime.getManifest()),setup.manifest)
+  assert.ok(await sw.evaluate(p=>chrome.permissions.contains(p),permission))
+  await sw.evaluate(url=>{
+    const original = globalThis.fetch
+    globalThis.calls = 0
+    globalThis.fetch = async (input,init)=>{
+      if(input!==url || init.credentials!=='omit' || init.redirect!=='error') throw Error('Solicitud inesperada')
+      if(globalThis.offline) throw new TypeError('offline test')
+      console.log('GET',++globalThis.calls)
+      const response = await original(input,init)
+      if(globalThis.gate) await globalThis.gate
+      return response
+    }
+  },candlesURL)
+  sw.on('console',m=>{ if(m.text().startsWith('GET ')) console.log(m.text()) })
   page = ctx.pages()[0]
+  await page.bringToFront()
   box = page.locator('iframe[title="Financial Chart"]')
   frame = box.contentFrame()
   page.setDefaultTimeout(8000)
@@ -105,13 +125,22 @@ async function drawManual() {
 
 const worker = () => ctx.serviceWorkers().find(w=>w.url().endsWith('/worker.js'))
 const preferences = () => worker().evaluate(async key=>(await chrome.storage.local.get(key))[key],prefsKey)
-const feed = (revision,price,period) => worker().evaluate(({marketKey,revision,price,period})=>
-  chrome.storage.local.set({[marketKey]:{version:1,revision,values:price ? {MH:{period,price:String(price)}} : {}}}),
-  {marketKey,revision,price,period})
+const cache = () => worker().evaluate(async key=>(await chrome.storage.local.get(key))[key],marketKey)
+const feed = data => worker().evaluate(obj=>chrome.storage.local.set(obj),{[marketKey]:data})
+const count = async () => calls + await worker().evaluate(()=>globalThis.calls)
 const route = swap ? 'trade-swap' : 'futures'
 const artifact = name => '.local/' + (browser ? 'brave-' : 'chrome-') + route + '-' + name + '.png'
 const visit = symbol => page.goto(base + symbol,{waitUntil:'domcontentloaded',timeout:30000})
-const ui = action => popup(ctx,action)
+async function ui(action) {
+  try { return await popup(ctx,action) }
+  catch(error) {
+    console.error('Diagnóstico',await worker().evaluate(async ()=>{
+      const tabs=await chrome.tabs.query({})
+      return Promise.all(tabs.map(async tab=>[tab.active,tab.id,await chrome.tabs.sendMessage(tab.id,'status',{frameId:0}).catch(e=>e.message)]))
+    }))
+    throw error
+  }
+}
 const row = i => '.row:nth-child(' + i + ') '
 async function eventually(check) {
   let error
@@ -127,8 +156,11 @@ async function verify() {
   const all = await inventory()
   assert.equal(all.length,expected.size + 1, JSON.stringify(all))
   assert.deepEqual(all.find(s=>s.id === manual.id),manual)
-  for (const [label,props] of expected) {
-    const own = all.find(s=>s.label === label)
+  const rules = ['PDH','PDL','MH','ML']
+  for (const [id,props] of expected) {
+    const group = rules.filter(key=>expected.get(key)?.price===props.price)
+    const label = rules.includes(id) ? (group[0]===id ? group.join(' · ') : '') : id
+    const own = all.find(s=>s.label === label && s.price === props.price)
     assert.ok(own,JSON.stringify(all))
     assert.equal(own.name,'horizontal_line')
     assert.ok(!own.saved && !own.editable && !own.selectable)
@@ -241,8 +273,8 @@ async function run() {
     await check()
   })
   await strokes()
-  await automate(price,higher)
   await rapid()
+  await automate()
   await sources()
   await matrix(price,gap)
   for (const symbol of [eth,btc]) {
@@ -264,12 +296,16 @@ async function run() {
   expected.delete('Soporte')
   await check()
   const persisted = await preferences()
+  calls = await count()
+  assert.equal(calls,5)
   await ctx.close()
   await launch()
   await visit(btc)
   await ready(btc)
   assert.deepEqual(await preferences(),persisted)
   await check()
+  assert.equal(await count(),5)
+  const virtual = await simulateTuesday()
   await ui(async ({click,until})=>{
     await click(row(3)+'[data-action=off]')
     expected.set('Soporte',hidden)
@@ -279,37 +315,150 @@ async function run() {
     await click('#yes')
     await until(()=>!document.querySelector('.row'))
   })
+  for(const name of ['Soporte','Referencia copia','Resistencia']) expected.delete(name)
+  await check()
+  assert.equal(await count(),5)
+  await ui(async ({click})=>{await click('[aria-label="Ocultar Automáticas"]')})
   expected.clear()
   await check()
+  await virtual.detach()
   console.log('Recarga, reinicio de navegador y retirada selectiva OK')
 }
 
-async function automate(price,higher) {
-  await feed(1,price,'2026-12-07')
-  expected.set('MH',entry(price,'#e82ca1',4))
+async function automate() {
+  const snapshot = await preferences()
+  await worker().evaluate(()=>{globalThis.gate=new Promise(r=>{globalThis.release=r})})
+  await ui(async ({click,run,until,fill,save})=>{
+    await run(()=>{for(let i=0;i<10;i++) document.querySelector('#refresh').click()})
+    await until(()=>document.querySelector('#refresh').disabled)
+    await click(row(1)+'[data-action=edit]')
+    await fill('#name','Borrador')
+    await save()
+    assert.equal((await preferences()).lines.at(-3).name,'Borrador')
+    await click(row(1)+'[data-action=edit]')
+    await fill('#name','Resistencia')
+    await worker().evaluate(()=>{globalThis.release();globalThis.gate=null})
+    await until(()=>document.querySelector('#freshness').textContent.includes('9/9'))
+    assert.equal(await run(()=>document.querySelector('#name').value),'Resistencia')
+    await save()
+    assert.equal(await count(),1)
+    const actual = await cache()
+    console.log('Bitget Last Price',actual)
+    for (const id of ['PDH','PDL','MH','ML']) expected.set(id,entry(+actual.values[id].price,'#e82ca1',4))
+    const ids = (await check()).map(s=>s.id).sort()
+    for(let i=0;i<3;i++) {
+      await click('#refresh')
+      await until(()=>!document.querySelector('#refresh').disabled)
+      assert.equal((await cache()).revision,i+2)
+      assert.deepEqual((await verify()).map(s=>s.id).sort(),ids)
+    }
+    assert.equal(await count(),4)
+    const current = await preferences()
+    assert.deepEqual({...current,revision:snapshot.revision},snapshot)
+    await click('#automatic')
+    await until(()=>document.querySelector('#automatic').checked && !document.querySelector('#automatic').disabled)
+    assert.equal(await count(),4)
+    await run(()=>{setTimeout(()=>window.close(),0)})
+  })
+  await wait(500)
+  const cdp=await ctx.browser().newBrowserCDPSession()
+  assert.ok(!(await cdp.send('Target.getTargets')).targetInfos.some(t=>t.url.endsWith('/popup.html')))
+  await cdp.detach()
+  // Simulate missing cache and an early alarm, with the popup closed.
+  await worker().evaluate(async ({marketKey,alarmName})=>{
+    const alarm=await chrome.alarms.get(alarmName)
+    if(!alarm || alarm.periodInMinutes) throw Error('Alarma UTC inválida')
+    const cache=(await chrome.storage.local.get(marketKey))[marketKey]
+    delete cache.values.MEQ
+    await chrome.storage.local.set({[marketKey]:cache})
+    await chrome.alarms.create(alarmName,{when:Date.now()+1200})
+  },{marketKey,alarmName})
+  await eventually(async()=>assert.equal((await cache()).revision,5))
+  assert.equal(await count(),5)
   await check()
-  await ui(async ({click,save,until})=>{
+  await ui(async ({click,save,until,run,screenshot})=>{
     await click('[data-action=chevron]')
+    await until(()=>document.querySelector('#state-MH'))
+    await wait(400)
+    await screenshot(artifact('market'))
+    await run(()=>document.querySelector('[data-id=PDH]').scrollIntoView())
+    await wait(200)
+    await screenshot(artifact('rules'))
+    await run(()=>window.scrollTo(0,0))
     await click('[data-id=MH] [data-action=edit]')
     await click('[data-key=color][data-value="#ad86ff"]')
     await save()
     expected.get('MH').linecolor = '#ad86ff'
     await check()
-    await click('[data-id=MH] [data-action=eye]')
-    await until(()=>document.querySelector('#state-MH').textContent === 'Oculta')
-    expected.delete('MH')
+    await worker().evaluate(()=>{globalThis.offline=true})
+    await click('#refresh')
+    await until(()=>document.querySelector('#notice').textContent.includes('conexión'))
     await check()
-    await feed(2,higher,'2026-12-14')
-    await wait(700)
-    await verify()
-    await click('[data-id=MH] [data-action=off]')
-    expected.set('MH',entry(higher,'#ad86ff',4))
-    await check()
-    await feed(3)
-    expected.delete('MH')
-    await check()
+    await worker().evaluate(()=>{globalThis.offline=false})
+    for(const id of ['MH','PDL']) {
+      await click('[data-id='+id+'] [data-action=eye]')
+      await eventually(async()=>assert.ok((await preferences()).hidden.includes(id)))
+      expected.delete(id)
+      await check()
+    }
+    await click('#automatic')
+    await until(()=>!document.querySelector('#automatic').checked && !document.querySelector('#automatic').disabled)
+    await run(()=>{setTimeout(()=>window.close(),0)})
   })
-  console.log('MH simulada, cambio de fecha, reactivación al precio vigente y estilo persistente OK')
+  console.log('4 GET por botón + 1 alarma, edición en vuelo, error simulado y ojos persistentes OK')
+}
+
+async function compareDaily() {
+  const rows = await box.evaluate((frame,swap)=>{
+    const c = (swap ? frame.contentWindow.tradingViewApi : window.tvWidget).activeChart()
+    return c.exportData({includeTime:true,includeSeries:true,includeStudies:false})
+      .then(data=>data.data.slice(-20).map(row=>Array.from(row.slice(0,5))))
+  },swap)
+  const {values,calculatedAt} = await cache()
+  const byDate = date=>rows.find(r=>r[0]===Date.parse(date)/1000)
+  const monday=byDate(values.MH.period), yesterday=byDate(values.PDH.period)
+  const week=rows.filter(r=>r[0]>=Date.parse(values.PWH.period)/1000 && r[0]<Date.parse(values.WO.period)/1000)
+  console.log('Últimas diarias',rows.slice(-2))
+  assert.equal(week.length,7)
+  const prices = {PDH:yesterday[2],PDL:yesterday[3],MH:monday[2],ML:monday[3],
+    MEQ:(monday[2]+monday[3])/2,DO:byDate(values.DO.period)[1],WO:byDate(values.WO.period)[1],
+    PWH:Math.max(...week.map(r=>r[2])),PWL:Math.min(...week.map(r=>r[3]))}
+  assert.equal(midnight(calculatedAt),midnight(Date.now()))
+  for(const [id,p] of Object.entries(prices)) assert.equal(Math.round(p*100),Math.round(100*(values[id].exact??values[id].price)),id)
+  await box.screenshot({path:artifact('daily')})
+  console.log('9/9 comprobados en velas diarias del propio gráfico',prices)
+}
+
+async function simulateTuesday() {
+  await chart('zoom',{from:45500,to:50500})
+  const cdp=await ctx.newCDPSession(page)
+  const now=Date.parse('2026-12-15T12:00Z')
+  await cdp.send('Emulation.setVirtualTimePolicy',{policy:'advance',initialVirtualTime:now/1000,budget:3000})
+  const payload={code:'00000',requestTime:now,data:[[String(midnight(now)-day),'48000','49000','47000','48000','0','0']]}
+  const {result}=calculate(payload,now)
+  await feed(result)
+  expected.get('PDH').price=49000
+  expected.get('ML').price=47000
+  await check()
+  await ui(async ({click,run})=>{
+    await click('[data-action=chevron]')
+    await click('[data-id=MH] [data-action=off]')
+    expected.set('MH',entry(49000,'#ad86ff',4))
+    await check()
+    assert.ok((await preferences()).hidden.includes('PDL'))
+    await cdp.send('Emulation.setVirtualTimePolicy',{policy:'advance',budget:3000})
+    await wait(250)
+    const pair = (await verify()).filter(s=>s.price===49000)
+    assert.equal(pair.length,2)
+    assert.equal(pair.filter(s=>s.label==='PDH · MH').length,1)
+    await box.screenshot({path:artifact('tuesday')})
+    await click('[data-id=MH] [data-action=eye]')
+    expected.delete('MH')
+    await check()
+    await run(()=>{setTimeout(()=>window.close(),0)})
+  })
+  console.log('Martes simulado, etiqueta común e IDs independientes OK')
+  return cdp
 }
 
 async function matrix(price,gap) {
@@ -322,6 +471,7 @@ async function matrix(price,gap) {
     })
     await wait(700)
     await check()
+    if(resolution==="1D") await compareDaily()
   }
   console.log('Intervalos OK')
   const before = await chart()
@@ -388,8 +538,9 @@ async function matrix(price,gap) {
 }
 
 try { await run() } finally {
+  console.log('GET públicos de esta ejecución',await count().catch(()=>calls))
   await ctx?.close()
-  await rm(profile,{recursive:true,force:true})
+  await rm(root,{recursive:true,force:true})
 }
 
 async function strokes() {
@@ -448,13 +599,15 @@ async function sources() {
     await page.locator('.bit-dropdown-trigger').getByText(to,{exact:true}).waitFor()
     await wait(1000)
   }
+  let previous='Last price'
   for (const source of ['Mark price','Index price']) {
-    await choose('Last price',source)
+    await choose(previous,source)
+    previous=source
     await eventually(async()=>assert.ok((await inventory()).every(s=>s.id===manual.id)))
-    await choose(source,'Last price')
-    await ready(btc)
-    await check()
   }
+  await choose(previous,'Last price')
+  await ready(btc)
+  await check()
   const old = await box.elementHandle()
   await choose('TradingView','Standard')
   assert.equal(await box.count(),0)

@@ -11,7 +11,11 @@ export async function popup(ctx, action) {
     for (let i = 0; i < 20; i++) {
       target = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.url === url)
       if (target) break
-      if (!i) await worker.evaluate(() => chrome.action.openPopup())
+      if (!i) await worker.evaluate(async () => {
+        const [win] = await chrome.windows.getAll({windowTypes:['normal']})
+        await chrome.windows.update(win.id,{focused:true})
+        await chrome.action.openPopup({windowId:win.id})
+      })
       await wait(200)
     }
     assert.ok(target, 'Popup no disponible')
@@ -34,7 +38,7 @@ export async function popup(ctx, action) {
     })
     async function run(fn,...args) {
       const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')'
-      return (await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})).result.value
+      return (await send('Runtime.evaluate',{expression,userGesture:true,returnByValue:true,awaitPromise:true})).result.value
     }
     const click = selector => run(s=>{
       const b = document.querySelector(s)
