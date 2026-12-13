@@ -1,3 +1,5 @@
+import { periods, day } from './calendar.ts'
+
 export const scope = { market: 'USDT-FUTURES', contract: 'BTCUSDT', source: 'LAST' } as const
 const prefix = Object.values(scope).join(':')
 export const prefsKey = prefix + ':preferences'
@@ -21,8 +23,10 @@ export type Preferences = {
   groups: Record<Group, boolean>
   hidden: string[]
 }
-// EX-4 supplies the confirmed period and the tick-aligned drawing price.
-export type Values = { version: 1; revision: number; values: Partial<Record<Rule, { period: string; price: string }>> }
+export type Values = typeof scope & {
+  version: 2; revision: number; requestTime: number; calculatedAt: number
+  values: Partial<Record<Rule,{ period: string; price: string; exact?: string }>>
+}
 export type Drawing = typeof scope & {
   id: string; name: string; kind: Group; price: string; style: Style
 }
@@ -75,26 +79,35 @@ export function validPreferences(p: unknown): p is Preferences {
     p.hidden.every(id => ids.has(id))
 }
 
-export function readValues(raw: unknown): Values {
-  const values: Values['values'] = {}
-  if (!record(raw) || raw.version !== 1 || !revision(raw.revision) || !record(raw.values))
-    return { version: 1, revision: 0, values }
-  for (const rule of rules) {
-    const v = raw.values[rule]
-    if (record(v) && validPrice(v.price) && typeof v.period === 'string' && /^\d{4}-\d\d-\d\d$/.test(v.period)
-        && Number.isFinite(Date.parse(v.period)) && new Date(v.period).toISOString().startsWith(v.period))
-      values[rule] = { price: v.price, period: v.period }
+export function readValues(raw: unknown, now = Date.now()): Values {
+  const cache: Values = { ...scope, version:2, revision:0, requestTime:0, calculatedAt:0, values:{} }
+  if (!record(raw) || raw.version !== 2 || !revision(raw.revision) || !record(raw.values) ||
+      raw.market !== scope.market || raw.contract !== scope.contract || raw.source !== scope.source ||
+      !revision(raw.requestTime) || !revision(raw.calculatedAt) || raw.calculatedAt > now ||
+      Math.floor(raw.requestTime / day) !== Math.floor(raw.calculatedAt / day)) return cache
+  const expected = periods(now), original = periods(raw.calculatedAt)
+  for (const id of rules) {
+    const v = raw.values[id]
+    if (!record(v) || !validPrice(v.price) || v.period !== expected[id] || v.period !== original[id]) continue
+    const exact = v.exact
+    if (exact !== undefined && (id !== 'MEQ' || typeof exact !== 'string' ||
+        !/^\d{1,9}\.\d5$/.test(exact) || Math.round(Number(exact)*100) + 5 !== Math.round(Number(v.price)*100))) continue
+    cache.values[id] = { price:v.price, period:expected[id], ...(exact !== undefined && {exact}) }
   }
-  return { version: 1, revision: raw.revision, values }
+  return { ...cache, revision:raw.revision, requestTime:raw.requestTime, calculatedAt:raw.calculatedAt }
 }
 
 export const nameOf = (l: Definition) => l.kind === 'manual' ? l.name : l.id
-export const priceOf = (l: Definition, m: Values) => l.kind === 'manual' ? l.price : m.values[l.id]?.price
+export function priceOf(l: Definition, m: Values, now = Date.now()) {
+  if (l.kind === 'manual') return l.price
+  const v = m.values[l.id]
+  return v?.period === periods(now)[l.id] ? v.price : undefined
+}
 export const visible = (p: Preferences, l: Definition) => p.enabled && p.groups[l.kind] && !p.hidden.includes(l.id)
 
-export function drawings(p: Preferences, m: Values): Drawing[] {
+export function drawings(p: Preferences, m: Values, now = Date.now()): Drawing[] {
   return p.lines.flatMap(l => {
-    const price = priceOf(l, m)
+    const price = priceOf(l, m, now)
     if (!price || !visible(p, l)) return []
     const { color, width, stroke } = l.style
     return [{ ...scope, id: l.id, kind: l.kind, name: nameOf(l), price, style: { color, width, stroke } }]

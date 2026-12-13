@@ -1,10 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyChange } from '../src/preferences.ts'
-import { defaults, drawings, initialStyle, readValues, validPreferences, visible, rules } from '../src/model.ts'
+import { scope, defaults, drawings, initialStyle, readValues, validPreferences, visible, rules } from '../src/model.ts'
 
 const add = {type:'add', name:'Manual', price:'47800.1', style:initialStyle} as const
-const market = (price = '47800.1', period = '2026-12-07') => readValues({ version:1, revision:1, values:{MH:{price,period}} })
+const market = (price = '47800.1', period = '2026-12-07') => {
+  const now = Date.parse(period) + 86400000
+  return readValues({ ...scope, version:2, revision:1, calculatedAt:now, requestTime:now, values:{MH:{price,period}} },now)
+}
 
 test('lunes nuevo, misma regla y preferencias independientes de la caché y del interruptor general', () => {
   let p = defaults()
@@ -13,14 +16,14 @@ test('lunes nuevo, misma regla y preferencias independientes de la caché y del 
   p = applyChange(p,p,{type:'style',ids:['MH'],style:{color:'#112233',stroke:2}})
   p = applyChange(p,p,{type:'eye',id:'MH'})
   const next = market('48000.3','2026-12-14')
-  for (const m of [market(), next]) assert.deepEqual(drawings(p,m).map(l=>l.name),['Manual'])
+  for (const m of [market(), next]) assert.deepEqual(drawings(p,m,m.calculatedAt).map(l=>l.name),['Manual'])
   for (const group of ['auto','all'] as const) {
     for (let i=0;i<2;i++) p = applyChange(p,p,{type:'toggle',group})
     assert.deepEqual(p.hidden,['MH'])
   }
   p = applyChange(p,p,{type:'style',ids:p.lines.map(l=>l.id),style:{width:4}})
   p = applyChange(p,p,{type:'eye',id:'MH'})
-  const [mh,manual] = drawings(p,next)
+  const [mh,manual] = drawings(p,next,next.calculatedAt)
   assert.equal(mh.id,'MH')
   assert.equal(mh.price,'48000.3')
   assert.deepEqual(mh.style,{color:'#112233',stroke:2,width:4})

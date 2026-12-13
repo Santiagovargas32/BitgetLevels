@@ -274,14 +274,18 @@ test('MAIN comparte sondeo y libera suscripciones al cambiar de marco, suspender
 })
 
 test('una regla visible cambia de periodo sin sustituir el dibujo ni alterar la manual coincidente', async () => {
-  const { defaults, drawings, readValues } = await import('../src/model.ts')
+  const { defaults, drawings, readValues, scope } = await import('../src/model.ts')
   const { send, shapes } = fixture()
   const p = defaults()
-  const values = (period: string, price: string) => readValues({ version:1, revision:1, values:{PDH:{period,price}} })
+  const values = (period: string, price: string) => {
+    const now = Date.parse(period) + 86400000
+    return drawings(p,readValues({ ...scope, version:2, revision:1, calculatedAt:now, requestTime:now,
+      values:{PDH:{period,price}} },now),now)
+  }
   const manual = line()
-  await send(1,[manual,...drawings(p,values('2026-12-10',manual.price))])
+  await send(1,[manual,...values('2026-12-10',manual.price)])
   const rule = shapes.get('2')
-  await send(2,[manual,...drawings(p,values('2026-12-11','48000.1'))])
+  await send(2,[manual,...values('2026-12-11','48000.1')])
   assert.equal(shapes.get('2'),rule)
   assert.equal(rule.price,48000.1)
   assert.equal(rule.writes,1)
