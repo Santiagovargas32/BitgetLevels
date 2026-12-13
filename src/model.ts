@@ -31,9 +31,9 @@ export type Drawing = typeof scope & {
   id: string; name: string; kind: Group; price: string; style: Style; period?: string
 }
 
-export function defaults(): Preferences {
+export function defaults(upgrade = false): Preferences {
   return { version: 1, revision: 0, defaults: { ...initialStyle }, enabled: true,
-    groups: { manual: true, auto: true }, hidden: [],
+    groups: { manual: true, auto: true }, hidden: upgrade ? [] : ['MEQ','DO','WO','PWH','PWL'],
     lines: rules.map(id => ({ id, kind: 'auto', style: { ...initialStyle } })) }
 }
 

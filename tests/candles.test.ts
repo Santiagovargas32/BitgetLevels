@@ -56,7 +56,7 @@ test('fin de año, mes, cambios de hora en Madrid y suspensión',()=>{
   assert.equal(periods(Date.parse('2026-03-30T01:59:59+02:00')).DO,'2026-03-29')
   assert.equal(periods(Date.parse('2026-10-26T01:00+01:00')).DO,'2026-10-26')
   const raw = calculate(sample,sunday).result
-  const p = defaults()
+  const p = defaults(true)
   assert.deepEqual(Object.keys(readValues(raw,monday).values).sort(),['MEQ','MH','ML'])
   assert.deepEqual(drawings(p,raw,monday).map(l=>l.id),['MH','ML','MEQ'])
   assert.deepEqual(drawings(p,raw,tuesday),[])

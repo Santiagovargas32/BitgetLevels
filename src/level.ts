@@ -4,7 +4,7 @@ import type { State } from './protocol.ts'
 
 export type Point = { price: number; time: number }
 type Properties = {
-  text: string; linecolor: string; textcolor: string; linewidth: number; linestyle: number
+  text: string; showPrice: boolean; vertLabelsAlign: 'top' | 'middle' | 'bottom'; linecolor: string; textcolor: string; linewidth: number; linestyle: number
 }
 export interface Shape {
   getPoints(): Point[]
@@ -24,14 +24,16 @@ export interface Chart {
 }
 
 function properties(l: Drawing): Properties {
-  return { text: l.name, linecolor: l.style.color, textcolor: l.style.color,
+  return { text: l.name, showPrice:!!l.name,
+    vertLabelsAlign:l.kind === 'auto' ? (l.id.endsWith('L') ? 'top' : 'bottom') : 'middle',
+    linecolor: l.style.color, textcolor: l.style.color,
     linewidth: l.style.width, linestyle: l.style.stroke }
 }
 
 function options(l: Drawing) {
   const { text, ...style } = properties(l)
   return { shape: 'horizontal_line', text, lock: true, disableSave: true,
-    disableSelection: true, disableUndo: true, overrides: { showLabel: true, showPrice: true, ...style } }
+    disableSelection: true, disableUndo: true, overrides: { showLabel: true, ...style } }
 }
 
 export interface Target {
@@ -55,14 +57,14 @@ function stillOwned(o: Owned): boolean {
 
 function matches(s: Shape, want: Properties) {
   const p = s.getProperties()
-  return p.text === want.text && p.linewidth === want.linewidth && p.linestyle === want.linestyle &&
+  return p.showPrice === want.showPrice && p.vertLabelsAlign === want.vertLabelsAlign && p.text === want.text && p.linewidth === want.linewidth && p.linestyle === want.linestyle &&
     p.linecolor?.toLowerCase() === want.linecolor.toLowerCase() &&
     p.textcolor?.toLowerCase() === want.textcolor.toLowerCase()
 }
 
 function locked(s: Shape) {
   const p = s.getProperties()
-  return p.showPrice && p.showLabel !== false && !s.isSavingEnabled() &&
+  return p.showLabel !== false && !s.isSavingEnabled() &&
     !s.isUserEditEnabled() && !s.isSelectionEnabled()
 }
 
@@ -71,13 +73,15 @@ class Slot {
   pending?: Promise<void> | undefined
   state: State = 'Suspendida'
   private generation = 0
+  private active = false
   private chart: Chart | undefined
   private frame: object | undefined
   private incompatible = ''
   private fresh = ''
 
   sync(line: Drawing | undefined, target: Target | null, wake: () => void) {
-    if (target?.chart !== this.chart || target?.frame !== this.frame || !line) {
+    if (target?.chart !== this.chart || target?.frame !== this.frame || !!line !== this.active) {
+      this.active = !!line
       this.generation++
       this.chart = target?.chart
       this.frame = target?.frame
@@ -169,6 +173,29 @@ class Slot {
   }
 }
 
+// Only the visual label is shared. Each rule still owns its shape and style.
+function presentation(lines: Map<string,Drawing>, now: number) {
+  const expected = periods(now)
+  const result = new Map<string,Drawing>()
+  const labels = new Map<number,Drawing>()
+  for (const l of lines.values()) {
+    if (l.kind === 'manual') {
+      result.set(l.id,l)
+      continue
+    }
+    if (l.period !== expected[l.id as Rule]) continue
+    const price = Number(l.price)
+    const owner = labels.get(price)
+    const view = { ...l }
+    if (owner) {
+      owner.name += ' · ' + l.id
+      view.name = ''
+    } else labels.set(price,view)
+    result.set(l.id,view)
+  }
+  return result
+}
+
 export class Levels {
   private slots = new Map<string, Slot>()
   private lines = new Map<string, Drawing>()
@@ -185,13 +212,12 @@ export class Levels {
 
   sync(target: Target | null) {
     // A throttled isolated timer must not keep an old line alive on resume.
-    const expected = periods(Date.now())
+    const visible = presentation(this.lines,Date.now())
     for (const id of this.lines.keys()) if (!this.slots.has(id)) this.slots.set(id, new Slot())
     for (const [id, slot] of this.slots) {
       const line = this.lines.get(id)
       if (!line && !slot.owned && !slot.pending) this.slots.delete(id)
-      else slot.sync(line?.kind === 'auto' && line.period !== expected[line.id as Rule] ? undefined : line,
-        target, this.wake)
+      else slot.sync(visible.get(id),target,this.wake)
     }
     return {
       seq: this.seq,

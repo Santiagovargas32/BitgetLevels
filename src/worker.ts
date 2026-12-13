@@ -59,6 +59,14 @@ chrome.permissions.onRemoved.addListener(removed => {
 })
 
 let queue = Promise.resolve()
+chrome.runtime.onInstalled.addListener(details => {
+  // 0.2.0 had all nine eyes on, even for an untouched, unsaved profile.
+  if (details.reason !== 'update' || details.previousVersion !== '0.2.0') return
+  queue = queue.then(async () => {
+    if ((await chrome.storage.local.get(prefsKey))[prefsKey] === undefined)
+      await chrome.storage.local.set({[prefsKey]:defaults(true)})
+  }).catch(console.warn)
+})
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id) return
   if (message === 'resume' && sender.frameId === 0 && sender.tab &&

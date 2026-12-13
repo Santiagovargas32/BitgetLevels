@@ -19,7 +19,7 @@ test('lunes nuevo, misma regla y preferencias independientes de la caché y del 
   for (const m of [market(), next]) assert.deepEqual(drawings(p,m,m.calculatedAt).map(l=>l.name),['Manual'])
   for (const group of ['auto','all'] as const) {
     for (let i=0;i<2;i++) p = applyChange(p,p,{type:'toggle',group})
-    assert.deepEqual(p.hidden,['MH'])
+    assert.deepEqual(p.hidden,[...defaults().hidden,'MH'])
   }
   p = applyChange(p,p,{type:'style',ids:p.lines.map(l=>l.id),style:{width:4}})
   p = applyChange(p,p,{type:'eye',id:'MH'})

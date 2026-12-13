@@ -26,6 +26,18 @@
   <p id="error" role="alert"></p>
   <button id="recover" hidden>Restablecer preferencias dañadas</button>
   <section id="manager" hidden>
+    <section id="feed" aria-label="Mercado público">
+      <div class="bar">
+        <div><strong>Bitget · Last Price · UTC</strong><p id="last"></p></div>
+        <button id="refresh">Actualizar ahora</button>
+      </div>
+      <div class="bar">
+        <label><input id="automatic" type="checkbox" role="switch">Automática</label>
+        <span id="freshness" role="status"></span>
+      </div>
+      <p id="amplitude" hidden></p>
+      <p id="notice" role="alert"></p>
+    </section>
     <div id="legacy" hidden><span></span><button id="import">Conservar</button><button id="dismiss">Descartar</button></div>
     <div class="toolbar">
       <button id="add" class="primary"><svg><use href="#plus"/></svg>Añadir línea</button>

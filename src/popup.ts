@@ -1,7 +1,10 @@
 import {
   type Definition, type Group, type Preferences, type Style, defaults, initialStyle,
-  marketKey, nameOf, prefsKey, priceOf, readValues, validName, validPreferences, validPrice, validStyle, visible
+  marketKey, nameOf, record, rules, prefsKey, priceOf, readValues, validName, validPreferences, validPrice, validStyle, visible
 } from './model.ts'
+import { date, day, midnight, periods } from './calendar.ts'
+import { mondayRange } from './candles.ts'
+import { permission, readSync, autoKey, syncKey } from './sync.ts'
 import type { Change } from './preferences.ts'
 import type { Status } from './protocol.ts'
 
@@ -15,6 +18,12 @@ const selected = new Set<string>()
 let tab: number
 let prefs = defaults()
 let values = readValues(null)
+let loadedDay = 0
+let sync = readSync(null)
+let automatic = false
+let requesting = false
+let notice = ''
+const expired = new Set<string>()
 let report: Status | null = null
 let corrupt = false
 let saving = false
@@ -63,7 +72,7 @@ function close() {
   failure(corrupt ? 'Preferencias dañadas o de otra versión. Los dibujos se han suspendido.' : '')
 }
 
-async function change(op: Change | { type: 'reset' } | { type: 'legacy'; tab: number; price: string; accept: boolean }, base = prefs) {
+async function change(op: Change | {type:'copy'; id:string; period:string; price:string} | { type: 'reset' } | { type: 'legacy'; tab: number; price: string; accept: boolean }, base = prefs) {
   if (saving) return
   saving = true
   el('manager').inert = true
@@ -155,13 +164,33 @@ function row(l: Definition) {
   title.title = title.textContent = name
   const amount = document.createElement('span')
   amount.textContent = price ? price + ' USDT' : '—'
-  if (l.kind === 'auto') amount.title = values.values[l.id]?.period ?? ''
   identity.append(title,amount)
+  if (l.kind === 'auto') {
+    const value = values.values[l.id]
+    const time = document.createElement('time')
+    const period = value?.period ?? periods(Date.now())[l.id]
+    time.dateTime = period
+    const end = l.id === 'PWH' || l.id === 'PWL' ? ' – ' + date(Date.parse(period)+6*day) : ''
+    time.textContent = (value ? '' : 'Falta ') + period + end
+    if (!price) {
+      amount.textContent = expired.has(l.id) ? 'Caducado' : 'No disponible'
+      amount.className = 'expired'
+    } else if (value?.exact) {
+      amount.textContent = value.exact + ' · dibujo ' + price
+    } else if (sync.error) amount.textContent += ' · caché'
+    identity.append(time)
+  }
   const state = document.createElement('span')
   state.id = 'state-' + l.id
   const hide = !prefs.hidden.includes(l.id)
   const copy = action('copy',l.kind === 'manual' ? 'Duplicar' : 'Copiar como manual', () => {
-    if (price) void change({ type: 'add', price, name: name.slice(0,57) + ' copia', style: l.style })
+    if (!price) return
+    if (l.kind === 'auto') {
+      const current = values.values[l.id]
+      if (!current || priceOf(l,values) !== price) return void load()
+      return void change({type:'copy',id:l.id,period:current.period,price})
+    }
+    void change({ type: 'add', price, name: name.slice(0,57) + ' copia', style: l.style })
   })
   copy.disabled = !price
   node.append(check,swatch,identity,state,
@@ -327,9 +356,50 @@ function save() {
   void change({type:'style',ids,style:delta},base)
 }
 
+function renderMarket() {
+  const n = Object.keys(values.values).length
+  const busy = requesting || sync.pending
+  button('refresh').disabled = busy
+  button('refresh').setAttribute('aria-busy',String(busy))
+  el('refresh').textContent = busy ? 'Actualizando…' : 'Actualizar ahora'
+  input('automatic').checked = automatic
+  input('automatic').disabled = requesting
+  el('last').textContent = sync.lastSuccess ?
+    'Último éxito · ' + new Date(sync.lastSuccess).toISOString().slice(0,19).replace('T',' ') : 'Sin actualización completa'
+  const fresh = n === rules.length && !sync.error
+  el('freshness').textContent = (fresh ? 'Actualizado' : n ? 'En caché' : 'Sin datos') +
+    ' · ' + n + '/9' + (expired.size ? ' · ' + expired.size + ' caducados' : '')
+  el('freshness').classList.toggle('live',fresh)
+  const range = mondayRange(values)
+  el('amplitude').hidden = !range
+  el('amplitude').textContent = range ? 'Amplitud del lunes ' + values.values.MH!.period + ' · ' + range + ' USDT' : ''
+  const retry = automatic && sync.retryAt > Date.now() ?
+    ' Reintento ' + new Date(sync.retryAt).toISOString().slice(11,19) + ' UTC.' : ''
+  el('notice').textContent = notice || (sync.error ? sync.error + retry :
+    expired.size ? 'Faltan periodos vigentes. Pulsa Actualizar ahora.' : '')
+}
+
+async function requestMarket(command: 'refresh' | 'auto-on' | 'auto-off') {
+  if (requesting) return
+  requesting = true
+  notice = ''
+  renderMarket()
+  try {
+    if (command !== 'auto-off' && !await chrome.permissions.request(permission))
+      throw Error('Permiso denegado. Puedes seguir usando las líneas manuales.')
+    const result = await chrome.runtime.sendMessage(command)
+    if (!result?.ok) throw Error(result?.error || 'No se pudo actualizar.')
+  } catch (error) {
+    notice = error instanceof Error ? error.message : 'Revisa el permiso de mercado.'
+  } finally {
+    requesting = false
+    await load()
+  }
+}
+
 async function load() {
   const ticket = ++loadId
-  const data = await chrome.storage.local.get([prefsKey,marketKey])
+  const data = await chrome.storage.local.get([prefsKey,marketKey,autoKey,syncKey])
   if (ticket !== loadId) return
   const stored = data[prefsKey] === undefined ? defaults() : data[prefsKey]
   if (!validPreferences(stored)) {
@@ -338,7 +408,23 @@ async function load() {
     return
   }
   prefs = stored
-  values = readValues(data[marketKey])
+  const now = Date.now()
+  loadedDay = midnight(now)
+  const raw = data[marketKey]
+  values = readValues(raw,now)
+  expired.clear()
+  if (record(raw) && record(raw.values)) {
+    const expected = periods(now)
+    for (const id of rules) {
+      const old = raw.values[id]
+      if (!values.values[id] && record(old) && typeof old.period === 'string' && old.period < expected[id])
+        expired.add(id)
+    }
+  }
+  automatic = data[autoKey] === true
+  sync = readSync(data[syncKey])
+  renderMarket()
+  if (editor?.line?.kind === 'auto') input('price').value = priceOf(editor.line,values) ?? ''
   if (corrupt || (!editor && el('confirm').hidden)) {
     corrupt = false
     close()
@@ -352,12 +438,16 @@ async function start() {
   if (active?.id === undefined) return failure('No se encontró la pestaña activa.')
   tab = active.id
   async function poll() {
+    if (loadedDay !== midnight(Date.now())) await load()
     report = await chrome.tabs.sendMessage(tab,'status',{ frameId:0 }).catch(() => null)
     updateStatus()
   }
   chrome.storage.local.onChanged.addListener(changes => {
-    if (prefsKey in changes || marketKey in changes) void load()
+    if (syncKey in changes) notice = ''
+    if ([prefsKey,marketKey,autoKey,syncKey].some(k=>k in changes)) void load()
   })
+  button('refresh').onclick = () => void requestMarket('refresh')
+  input('automatic').onchange = () => void requestMarket(input('automatic').checked ? 'auto-on' : 'auto-off')
   button('master').onclick = () => void change({type:'toggle',group:'all'})
   button('clear').onclick = () => { selected.clear(); render() }
   button('add').onclick = () => openEditor('add')

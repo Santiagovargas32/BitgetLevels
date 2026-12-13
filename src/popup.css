@@ -96,3 +96,33 @@ label input, select { display: block; margin-top: 5px; font-size: 13px; width: 1
 .options span { width: 32px }
 #hint { margin-top: 10px }
 .actions button { flex: 1; font-size: 13px }
+#feed {
+  margin-top: 12px; padding: 10px 12px; background: #141e2a;
+  border: 1px solid var(--edge); border-radius: 11px; font-size: 12px;
+}
+#feed .bar { margin-top: 0 }
+#feed .bar + .bar { margin-top: 10px }
+#feed label { display: flex; align-items: center; gap: 7px; cursor: pointer }
+#feed input {
+  appearance: none; width: 28px; height: 16px; border-radius: 12px; background: #546478;
+  border: 0; padding: 3px; margin: 0;
+}
+#feed input::before {
+  display: block; content: ""; height: 10px; width: 10px; background: white; border-radius: 50%;
+}
+#feed input:checked { background: var(--accent) }
+#feed input:checked::before { transform: translateX(12px); background: #072722 }
+#refresh { color: var(--accent); background: #143632; border-color: #23534f; min-width: 133px }
+#refresh:hover { background: #1b4841 }
+#refresh[aria-busy=true]::before {
+  content: ""; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid currentColor; border-top-color: transparent; animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg) } }
+#freshness { color: var(--muted) }
+#freshness.live { color: var(--accent) }
+#notice, .identity .expired { color: #ffbf78 }
+#notice:empty { display: none }
+#notice, #amplitude { margin-top: 8px }
+#last { font-size: 11px; margin-top: 2px }
+.identity time { display: block; color: var(--muted); font-size: 11px }
