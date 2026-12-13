@@ -6,6 +6,7 @@
     "allowImportingTsExtensions": true,
     "types": ["chrome"],
     "strict": true,
+    "erasableSyntaxOnly": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noEmit": true,
