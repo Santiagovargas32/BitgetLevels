@@ -1,14 +1,98 @@
-body { margin: 0; background: #10191e; color: #f0f7fc; font: 14px/1.45 system-ui; width: 315px }
-main { padding: 18px }
-header, div { display: flex; justify-content: space-between; align-items: center; gap: 8px }
-small { color: #64e8ca; letter-spacing: .12em }
-h1 { font-size: 20px; margin: 16px 0 4px }
-p { margin: 2px 0; color: #b6c8d1 }
-#status { background: #1b2b30; border-left: 3px solid #e82ca1; padding: 9px; margin: 14px 0 }
-input, button { padding: 10px; font: inherit; border-radius: 6px; border: 1px solid #45565e; background: #172229; color: inherit }
-input { width: 100%; box-sizing: border-box; margin: 6px 0 12px; font-size: 17px }
-button { cursor: pointer; font-weight: 600 }
-#save { flex: 1; background: #64e8ca; color: #10191e }
-button:disabled { opacity: .44; cursor: default }
-#error { color: #ffc286; margin-top: 8px }
-#error:empty { display: none }
+:root {
+  color-scheme: dark;
+  --accent: #55e5cc;
+  --muted: #9daebf;
+  --edge: #2b3746;
+  --surface: #17212d;
+}
+* { box-sizing: border-box }
+[hidden], #error:empty, #hint:empty { display: none !important }
+body {
+  margin: 0; width: 452px; max-height: 598px; overflow-y: auto;
+  background: #0e151f; color: #f0f5fc;
+  font: 13px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  scrollbar-width: thin; scrollbar-color: #39495c transparent;
+}
+header, .brand, .bar, #market, .toolbar, .actions, #selection, #legacy, #colors, .row, .options, .heading, #preview {
+  display: flex; align-items: center; gap: 8px;
+}
+header, .bar, #market { justify-content: space-between }
+header { padding: 14px 18px; border-bottom: 1px solid var(--edge) }
+.brand { font-size: 15px; font-weight: 680; letter-spacing: -.3px }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.brand svg { width: 22px; height: 22px; color: var(--accent) }
+#connection, .state { font-size: 11px; color: var(--muted); white-space: nowrap }
+#connection { font-weight: 600; border-radius: 20px; padding: 4px 10px; background: #25303d }
+#connection::before, .state::before {
+  content: ""; display: inline-block; vertical-align: 2px; margin-right: 5px;
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+#connection.live { color: var(--accent); background: #143632 }
+.state.live::before { background: var(--accent) }
+.state.warn, #error { color: #ffbf78 }
+main { padding: 15px 16px 16px }
+h1,h2,p { margin: 0 }
+h1 { font-size: 22px; letter-spacing: -.65px; line-height: 1.2 }
+small { font: 500 11px system-ui; color: #bfd0e1; letter-spacing: 0; vertical-align: 3px; background: #243142; padding: 2px 6px; border-radius: 5px }
+p { color: var(--muted); font-size: 12px; margin-top: 4px }
+#reason { max-width: 276px }
+h2 { font-size: 15px }
+button, input, select {
+  font: inherit; background: var(--surface); color: inherit; border: 1px solid var(--edge);
+  padding: 8px 11px; border-radius: 8px; min-width: 0;
+}
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font-weight: 570; white-space: nowrap }
+button:hover { background: #273549; color: white }
+button:disabled { opacity: .43; cursor: default }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.primary { background: var(--accent); color: #072722; border-color: transparent; flex: 1 }
+.primary:hover { color: #08251e; background: #80f3dd }
+.toolbar, .actions, .bar, #selection, #legacy, #error, #confirm { margin-top: 14px }
+#master, #defaults, #reset, #clear, #dismiss { color: #bfcfde; font-size: 12px }
+#reset, #clear, #dismiss { border: none; background: none; padding: 4px }
+#selection, #legacy, #confirm { padding: 10px; border-radius: 10px; background: #1b2b38 }
+#selection span, #legacy span { flex: 1 }
+#confirm p { color: white; margin-bottom: 10px }
+#confirm button { margin-right: 8px }
+.heading { margin: 12px 0 4px; padding: 0 5px 0 10px }
+.heading strong { flex: 1; font-weight: 620 }
+.heading small { vertical-align: 1px; margin-left: 6px }
+.icon { flex: none; border: 0; color: #a4b7ca; background: transparent; padding: 6px; border-radius: 6px }
+.icon:hover { color: var(--accent) }
+.danger, .danger:hover { color: #ff8899 }
+.danger:hover { background: #492636 }
+input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none }
+.group { background: #141e2a; border: 1px solid #253140; border-radius: 11px; overflow: hidden }
+.row { padding: 10px 6px 10px 9px; gap: 1px }
+.row + .row { border-top: 1px solid #253140 }
+.row:hover { background: #192634 }
+.row:has(:checked) { background: #153031 }
+.swatch { width: 24px; flex: none; margin: 0 10px }
+.identity { min-width: 0; flex: 1; padding-right: 5px }
+.identity strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600 }
+.identity span { color: #b1c2d6; font-size: 11px }
+.state { margin-right: 6px }
+.empty { padding: 16px; text-align: center; margin: 0 }
+.empty b { color: #d3deeb; display: block; margin-bottom: 3px; font-size: 13px }
+#editor { font-size: 12px; color: #b6c7d9 }
+#editor h2, #editor input, #editor select { color: white }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px }
+label input, select { display: block; margin-top: 5px; font-size: 13px; width: 100% }
+#scope { display: block; margin-top: 10px }
+#preview {
+  background: repeating-linear-gradient(90deg, transparent 0 39px, #22303e 39px 40px), #101b27;
+  height: 50px; border: 1px solid var(--edge); border-radius: 8px; margin-top: 12px; padding: 0 10px;
+}
+#preview span { flex: 1 }
+#preview b { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#colors { margin-top: 5px; gap: 10px }
+#picker { padding: 1px; width: 36px; height: 34px; cursor: pointer }
+#hex { width: 100px; font-family: monospace; text-transform: uppercase }
+.chip { width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 2px solid #141e2a; outline: 1px solid #364153 }
+.chip[aria-pressed=true], .chip:focus-visible { outline: 2px solid white }
+.options { gap: 4px; margin-top: 5px }
+.options button { flex: 1; padding: 8px 0; height: 34px }
+.options button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: #143431 }
+.options span { width: 32px }
+#hint { margin-top: 10px }
+.actions button { flex: 1; font-size: 13px }

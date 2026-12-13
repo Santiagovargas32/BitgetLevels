@@ -3,16 +3,61 @@
 <meta charset="utf-8">
 <title>Bitget Levels</title>
 <link rel="stylesheet" href="popup.css">
+<svg xmlns="http://www.w3.org/2000/svg" hidden>
+  <symbol id="logo" viewBox="0 0 24 24"><path d="M2 5h12m4 0h4M2 12h4m4 0h12M2 19h12m4 0h4"/><circle cx="16" cy="5" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="19" r="2"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="off" viewBox="0 0 24 24"><path d="M3 3l18 18M9 5Q17 2 22 12l-3 4M5 8l-3 4q6 10 14 6M10 10q-2 5 4 4"/></symbol>
+  <symbol id="edit" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V3H4Q3 3 3 5v10h2"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="brush" viewBox="0 0 24 24"><path d="M3 4h15v6H3zM18 7h3v6H11v3m-2 0h4v6H9z"/></symbol>
+</svg>
+<header>
+  <div class="brand"><svg><use href="#logo"/></svg> Bitget Levels</div>
+  <div id="connection" role="status">Conectando</div>
+</header>
 <main>
-<header><strong>Bitget Levels</strong><small>EX-2</small></header>
-<h1 id="pair">Buscando gráfico…</h1>
-<p id="method"></p>
-<p id="reason"></p>
-<p id="status" role="status"></p>
-<label for="price">Precio de EX-TEST</label>
-<input id="price" autocomplete="off" inputmode="decimal" placeholder="Ej. 50000.1">
-<div><button id="save" disabled>Crear línea</button><button id="remove" disabled>Eliminar</button></div>
-<p id="error" role="alert"></p>
+  <div id="market">
+    <div><h1>BTCUSDT <small>Perpetuo</small></h1><p id="reason">Last Price · tick 0.1</p></div>
+    <button id="master"></button>
+  </div>
+  <p id="error" role="alert"></p>
+  <button id="recover" hidden>Restablecer preferencias dañadas</button>
+  <section id="manager" hidden>
+    <div id="legacy" hidden><span></span><button id="import">Conservar</button><button id="dismiss">Descartar</button></div>
+    <div class="toolbar">
+      <button id="add" class="primary"><svg><use href="#plus"/></svg>Añadir línea</button>
+      <button id="batch"><svg><use href="#brush"/></svg>Estilo</button>
+      <button id="defaults">Estilo inicial</button>
+    </div>
+    <div id="selection" hidden>
+      <span></span><button id="clear">Desmarcar</button><button id="delete" class="danger">Eliminar</button>
+    </div>
+    <div id="list"></div>
+  </section>
+  <form id="editor" hidden novalidate>
+    <div class="bar"><h2 id="title"></h2><button type="button" id="reset">Restablecer estilo</button></div>
+    <div class="fields" id="fields">
+      <label>Nombre<input id="name" maxlength="64" autocomplete="off" placeholder="Ej. Soporte"></label>
+      <label>Precio · USDT<input id="price" inputmode="decimal" autocomplete="off" placeholder="Ej. 50000,1"></label>
+    </div>
+    <label id="scope" hidden>Aplicar a<select id="target"></select></label>
+    <div id="preview"><span></span><b></b></div>
+    <div class="bar"><label for="hex">Color HEX</label><span id="mixed"></span></div>
+    <div id="colors">
+      <input type="color" id="picker" aria-label="Selector de color">
+      <input id="hex" maxlength="7" spellcheck="false" autocomplete="off">
+    </div>
+    <div class="fields">
+      <div>Grosor · px<div id="widths" class="options"></div></div>
+      <div>Trazo<div id="strokes" class="options"></div></div>
+    </div>
+    <p id="hint"></p>
+    <div class="actions"><button id="cancel" type="button">Cancelar</button><button class="primary" id="save">Guardar</button></div>
+  </form>
+  <div id="confirm" hidden><p></p><button id="no">Cancelar</button><button id="yes" class="danger">Confirmar</button></div>
 </main>
 <script src="popup.js"></script>
 </html>

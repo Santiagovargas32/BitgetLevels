@@ -211,3 +211,64 @@ test('puente versionado, limitado y asociado a IDs y revisión vigentes', () => 
   for (const bad of [{seq:3},{states:[]},{states:Array(64).fill(report.states[0])},{reason:'x'.repeat(20000)}])
     assert.equal(status(JSON.stringify({...report,...bad}),packet),undefined)
 })
+
+test('MAIN comparte sondeo y libera suscripciones al cambiar de marco, suspender y volver', async t => {
+  const page = new EventTarget()
+  const doc = new EventTarget()
+  const location = new URL('https://www.bitget.com/futures/usdt/BTCUSDT')
+  const src = 'blob:' + location.origin + '/test'
+  const widget = () => {
+    const {target, shapes} = fixture()
+    const frame = {src,clientWidth:800,clientHeight:400,contentDocument:{},contentWindow:{location:{href:src}}}
+    const listeners = new Map()
+    const subscription = () => ({
+      subscribe(owner,callback) { listeners.set(callback, (listeners.get(callback) ?? 0)+1) },
+      unsubscribe(owner,callback) { listeners.set(callback, listeners.get(callback)-1) }
+    })
+    const chart = Object.assign(target.chart,{
+      symbol:()=>scope.contract, resolution:()=>'60', dataReady:()=>true,
+      symbolExt:()=>({name:scope.contract,description:'BTCUSDT perpetual last price',
+        type:'futures',exchange:'Bitget',pricescale:10,minmov:1}),
+      getPanes:()=>[{getMainSourcePriceScale:()=>({getVisiblePriceRange:()=>target.range})}],
+      getVisibleRange:()=>({from:1,to:2}),
+      onSymbolChanged:subscription, onIntervalChanged:subscription, onVisibleRangeChanged:subscription
+    })
+    return { _iFrame:frame, activeChart:()=>chart, shapes, listeners }
+  }
+  const first = widget(), next = widget()
+  page.tvWidget = first
+  let inspections = 0
+  doc.querySelectorAll = () => { inspections++; return [page.tvWidget._iFrame] }
+  const globals = {window:page,top:page,document:doc,location,getComputedStyle:()=>({visibility:'visible'})}
+  Object.assign(globalThis,globals)
+  t.after(()=>{ for (const key of Object.keys(globals)) delete globalThis[key] })
+  const timer = t.mock.method(globalThis,'setInterval',()=>0)
+  await import('../src/main.ts')
+  const tick = () => new Promise(resolve=>setImmediate(resolve))
+  const lines = Array.from({length:12},(_,i)=>line('m-'+i))
+  doc.dispatchEvent(new CustomEvent('bl:request',{detail:JSON.stringify({version:1,seq:1,lines})}))
+  await tick()
+  assert.equal(first.shapes.size,13)
+  assert.equal(timer.mock.callCount(),1)
+  const [poll,ms] = timer.mock.calls[0].arguments
+  assert.equal(ms,500)
+  inspections = 0
+  for (let i=0;i<10;i++) { poll(); await tick() }
+  assert.equal(inspections,10)
+  assert.deepEqual([...first.listeners.values()],[3])
+  page.tvWidget = next
+  poll()
+  await tick()
+  assert.deepEqual([...first.listeners.values()],[0])
+  assert.deepEqual([...next.listeners.values()],[3])
+  assert.equal(first.shapes.size,1)
+  assert.equal(next.shapes.size,13)
+  page.dispatchEvent(new Event('pagehide'))
+  await tick()
+  assert.deepEqual([...next.listeners.values()],[0])
+  assert.equal(next.shapes.size,1)
+  page.dispatchEvent(new Event('pageshow'))
+  await tick()
+  assert.deepEqual([...next.listeners.values()],[3])
+  assert.equal(next.shapes.size,13)
+})
