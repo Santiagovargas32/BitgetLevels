@@ -1,3 +1,4 @@
+import { day, midnight } from './calendar.ts'
 import { defaults, drawings, marketKey, prefsKey, readValues, validPreferences } from './model.ts'
 import { status, type Request, type Status } from './protocol.ts'
 
@@ -31,5 +32,16 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 chrome.storage.local.onChanged.addListener(changes => {
   if (prefsKey in changes || marketKey in changes) void restore()
 })
-window.addEventListener('pageshow', () => { void restore() })
-void restore()
+let timer: number
+function resume(event?: Event) {
+  if (event && !event.isTrusted) return
+  void restore()
+  clearTimeout(timer)
+  const now = Date.now()
+  timer = window.setTimeout(resume,midnight(now) + day - now)
+  if (document.visibilityState === 'visible')
+    void chrome.runtime.sendMessage('resume').catch(() => {})
+}
+window.addEventListener('pageshow',resume)
+document.addEventListener('visibilitychange',resume)
+resume()

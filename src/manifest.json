@@ -4,7 +4,8 @@
   "name": "Bitget Levels",
   "version": "0.2.0",
   "description": "Gestiona niveles de precio en el gráfico de futuros BTCUSDT de Bitget.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "alarms"],
+  "optional_host_permissions": ["https://api.bitget.com/*"],
   "action": { "default_popup": "popup.html", "default_title": "Bitget Levels" },
   "background": { "service_worker": "worker.js" },
   "content_scripts": [

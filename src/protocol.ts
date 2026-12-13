@@ -24,6 +24,7 @@ export function request(raw: unknown): Request | undefined {
   const ids = new Set()
   for (const l of v.lines) {
     if (!record(l) || !validId(l.id,l.kind) || ids.has(l.id) || !validPrice(l.price) ||
+        (l.kind === 'auto' && (typeof l.period !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(l.period))) ||
         !validName(l.name) || !validStyle(l.style) || l.market !== scope.market ||
         l.contract !== scope.contract || l.source !== scope.source) return
     ids.add(l.id)

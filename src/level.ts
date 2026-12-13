@@ -1,4 +1,5 @@
-import type { Drawing } from './model.ts'
+import { periods } from './calendar.ts'
+import type { Drawing, Rule } from './model.ts'
 import type { State } from './protocol.ts'
 
 export type Point = { price: number; time: number }
@@ -183,11 +184,14 @@ export class Levels {
   }
 
   sync(target: Target | null) {
+    // A throttled isolated timer must not keep an old line alive on resume.
+    const expected = periods(Date.now())
     for (const id of this.lines.keys()) if (!this.slots.has(id)) this.slots.set(id, new Slot())
     for (const [id, slot] of this.slots) {
       const line = this.lines.get(id)
       if (!line && !slot.owned && !slot.pending) this.slots.delete(id)
-      else slot.sync(line, target, this.wake)
+      else slot.sync(line?.kind === 'auto' && line.period !== expected[line.id as Rule] ? undefined : line,
+        target, this.wake)
     }
     return {
       seq: this.seq,

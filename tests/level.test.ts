@@ -273,12 +273,14 @@ test('MAIN comparte sondeo y libera suscripciones al cambiar de marco, suspender
   assert.equal(next.shapes.size,13)
 })
 
-test('una regla visible cambia de periodo sin sustituir el dibujo ni alterar la manual coincidente', async () => {
+test('una regla visible cambia de periodo sin sustituir el dibujo ni alterar la manual coincidente', async t => {
+  t.mock.timers.enable({apis:['Date']})
   const { defaults, drawings, readValues, scope } = await import('../src/model.ts')
   const { send, shapes } = fixture()
   const p = defaults()
   const values = (period: string, price: string) => {
     const now = Date.parse(period) + 86400000
+    t.mock.timers.setTime(now)
     return drawings(p,readValues({ ...scope, version:2, revision:1, calculatedAt:now, requestTime:now,
       values:{PDH:{period,price}} },now),now)
   }

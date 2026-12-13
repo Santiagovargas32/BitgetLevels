@@ -28,7 +28,7 @@ export type Values = typeof scope & {
   values: Partial<Record<Rule,{ period: string; price: string; exact?: string }>>
 }
 export type Drawing = typeof scope & {
-  id: string; name: string; kind: Group; price: string; style: Style
+  id: string; name: string; kind: Group; price: string; style: Style; period?: string
 }
 
 export function defaults(): Preferences {
@@ -110,6 +110,7 @@ export function drawings(p: Preferences, m: Values, now = Date.now()): Drawing[]
     const price = priceOf(l, m, now)
     if (!price || !visible(p, l)) return []
     const { color, width, stroke } = l.style
-    return [{ ...scope, id: l.id, kind: l.kind, name: nameOf(l), price, style: { color, width, stroke } }]
+    return [{ ...scope, id: l.id, kind: l.kind, name: nameOf(l), price,
+      ...(l.kind === 'auto' && {period:m.values[l.id]!.period}), style: { color, width, stroke } }]
   })
 }
