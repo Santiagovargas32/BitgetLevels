@@ -2,19 +2,19 @@
   "manifest_version": 3,
   "minimum_chrome_version": "120",
   "name": "Bitget Levels",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Diagnóstico local EX-2 de una línea de precio en BTCUSDT.",
   "permissions": ["storage"],
   "action": { "default_popup": "popup.html", "default_title": "Bitget Levels" },
   "background": { "service_worker": "worker.js" },
   "content_scripts": [
     {
-      "matches": ["https://www.bitget.com/futures/usdt/*"],
+      "matches": ["https://www.bitget.com/futures/usdt/*", "https://www.bitget.com/trade-swap/usdt/*"],
       "world": "MAIN",
       "js": ["main.js"]
     },
     {
-      "matches": ["https://www.bitget.com/futures/usdt/*"],
+      "matches": ["https://www.bitget.com/futures/usdt/*", "https://www.bitget.com/trade-swap/usdt/*"],
       "world": "ISOLATED",
       "js": ["isolated.js"]
     }

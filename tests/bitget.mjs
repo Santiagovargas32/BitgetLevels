@@ -5,8 +5,11 @@ import assert from 'node:assert/strict'
 import { popup } from './popup.mjs'
 
 const dir = resolve('dist')
+const swap = process.argv.includes('--trade-swap')
+const browser = process.env.BRAVE_PATH
 const ctx = await chromium.launchPersistentContext('', {
-  channel: 'chromium', headless: true, chromiumSandbox: true, locale: 'en-US',
+  ...(browser ? { executablePath: browser } : { channel: 'chromium' }),
+  headless: true, chromiumSandbox: true, locale: 'en-US',
   viewport: { width: 1700, height: 1050 }, deviceScaleFactor: 1,
   args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir]
 })
@@ -15,28 +18,29 @@ const box = page.locator('iframe[title="Financial Chart"]')
 const frame = box.contentFrame()
 const btc = 'BTCUSDT'
 const eth = 'ETHUSDT'
-const base = 'https://www.bitget.com/futures/usdt/'
+const base = 'https://www.bitget.com/' + (swap ? 'trade-swap' : 'futures') + '/usdt/'
 page.setDefaultTimeout(8000)
 
 async function ready(symbol) {
   await page.waitForURL(base + symbol, { timeout: 20000, waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(s => {
+  await page.waitForFunction(({s, swap}) => {
     try {
-      const c = window.tvWidget.activeChart()
-      return c.symbol() === s && c.dataReady()
+      const api = swap ? document.querySelector('iframe[title="Financial Chart"]').contentWindow.tradingViewApi : window.tvWidget
+      const c = api.activeChart()
+      return c.symbolExt().name === s && c.dataReady()
     } catch { return false }
-  }, symbol, { timeout: 30000 })
+  }, {s: symbol, swap}, { timeout: 30000 })
   await wait(1600)
 }
 
-const inventory = () => page.evaluate(() => {
-  const c = window.tvWidget.activeChart()
+const inventory = () => box.evaluate((frame, swap) => {
+  const c = (swap ? frame.contentWindow.tradingViewApi : window.tvWidget).activeChart()
   return c.getAllShapes().map(({ id, name }) => {
     const s = c.getShapeById(id)
     return { id, name, price: s.getPoints()[0].price, label: s.getProperties().text,
       saved: s.isSavingEnabled(), editable: s.isUserEditEnabled(), selectable: s.isSelectionEnabled() }
   })
-})
+}, swap)
 
 // Only the test reads pixels. A long solid segment identifies the stroke;
 // short runs from labels, candles and dashed guides do not qualify.
@@ -89,7 +93,7 @@ async function drawManual() {
 }
 
 try {
-  console.log('Chrome for Testing', ctx.browser().version())
+  console.log(browser || 'Chrome for Testing', ctx.browser().version(), base)
   await page.goto(base + btc, { waitUntil: 'domcontentloaded', timeout: 30000 })
   await ready(btc)
   const manual = await drawManual()
@@ -114,7 +118,8 @@ try {
   await popup(ctx, next)
   assert.equal(await verify(next), id)
   for (const symbol of [eth, btc]) {
-    await page.getByText(symbol, { exact: true }).first().click()
+    if (swap) await page.goto(base + symbol, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    else await page.getByText(symbol, { exact: true }).first().click()
     await ready(symbol)
     if (symbol === eth) assert.deepEqual(await inventory(), [])
     else await verify(next)

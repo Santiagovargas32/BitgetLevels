@@ -17,7 +17,7 @@ async function start() {
   async function render() {
     const data = await send('status').catch(() => null)
     el('pair').textContent = data ? [data.symbol, data.interval].join(' · ') : 'Sin conexión al gráfico'
-    el('method').textContent = data?.method ?? 'Abre BTCUSDT en Bitget y recarga.'
+    el('method').textContent = data?.method ?? 'Revisa el acceso a www.bitget.com y recarga la extensión y la pestaña.'
     el('reason').textContent = data?.reason ?? ''
     el('status').textContent = [data?.status ?? 'Sin diagnóstico', price].filter(Boolean).join(' · ')
     save.textContent = price ? 'Actualizar' : 'Crear línea'

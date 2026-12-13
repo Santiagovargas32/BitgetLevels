@@ -2,7 +2,7 @@ export type Point = { price: number; time: number }
 export interface Shape {
   getPoints(): Point[]
   setPoints(points: Point[]): void
-  getProperties(): { text: string; showPrice: boolean; showLabel: boolean }
+  getProperties(): { text: string; showPrice: boolean; showLabel?: boolean }
   isSavingEnabled(): boolean
   isUserEditEnabled(): boolean
   isSelectionEnabled(): boolean
@@ -105,7 +105,8 @@ export class Level {
     }
     const props = shape.getProperties()
     const point = shape.getPoints()[0]
-    if (!point || props.text !== options.text || !props.showPrice || !props.showLabel ||
+    // TT 31 renders text without returning showLabel. TT 29 reports it explicitly.
+    if (!point || props.text !== options.text || !props.showPrice || props.showLabel === false ||
         shape.isSavingEnabled() || shape.isUserEditEnabled() || shape.isSelectionEnabled()) {
       this.remove()
       throw Error()

@@ -55,3 +55,14 @@ Para repetir la matriz, colocar la línea manual azul en un precio visible, fija
 ## Continuación
 
 **EX-4** es la siguiente entrega en el orden de Jira. Separar velas públicas, validación de huecos y cálculos puros en UTC para Last Price. **EX-3** puede avanzar en paralelo sobre A. Generalizar la propiedad por marco, contrato, fuente y regla. Probar varios niveles coincidentes, diez cambios rápidos, suspensión, desconexión y liberación de suscripciones. Ninguna de esas ampliaciones forma parte de este prototipo.
+
+## Corrección 0.1.1 · Brave y trade-swap
+
+Se reprodujo «Sin conexión al gráfico» en Brave 159.1.101.63 con 0.1.0. El mismo perfil temporal detectó correctamente `/futures/usdt/BTCUSDT`. El manifiesto y el detector excluían `/trade-swap/usdt/BTCUSDT`. Esta segunda página carga TT 31.1.0 y expone `tradingViewApi.activeChart()` en el iframe visible, sin el global del padre utilizado por TT 29. Su atributo src apunta a `/cdnstatic/charting_library/sameorigin.html` y el documento activo tiene una URL de trade-swap del mismo origen. Se validan ambos antes de usar la API. Se mantiene la inyección solo en el padre.
+
+Se acreditó Last Price con `FUTURES:BTCUSDT_UMCBL`, tanto en symbol como en ticker. TT 31 muestra el texto EX-TEST sin devolver la propiedad showLabel. Se acepta que falte y se sigue rechazando un valor falso. [Captura real de Brave](evidencias/brave.png).
+
+- 10/10 pruebas locales, typecheck y compilación correctos.
+- Brave headless, perfil temporal en inglés, sin modificar Shields. La prueba real en trade-swap midió 47654.1 y 199,5 en los dos trazos, diferencia de 0 px CSS. Pasaron la actualización de un tick, navegación directa BTC → ETH → BTC, recarga y retirada conservando la referencia manual.
+- Comprobación adicional en Brave con una línea a 47900.1. Mark e Index suspendieron la línea. Last recuperó una sola. En vista ampliada de 1700 × 978 se actualizó a 47900.2 conservando el ID.
+- Chrome for Testing, regresión en futures. Pasó la prueba automática con diferencia de 0 px CSS a 60960.2. La matriz ampliada original corresponde a futures. No se accedió al perfil habitual del usuario.

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { Level, validPrice, type Chart, type Target, type Point } from '../src/level.ts'
 import { compatible } from '../src/detect.ts'
 
@@ -48,6 +49,29 @@ test('coincidencia estricta de ruta, mercado, serie y tick', () => {
   assert.ok(!compatible('/futures/usdt/ETHUSDT',f.name,f))
   for (const change of [{description:'BTCUSDT perpetual mark price'}, {pricescale:100}, {minmov:2},
     {exchange:'Other'}, {name:'ETHUSDT'}, {type:'spot'}]) assert.ok(!compatible(path,f.name,{...f,...change}))
+})
+
+test('ambos mundos cubren las dos rutas de futuros sin ampliar el dominio', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../src/manifest.json', import.meta.url), 'utf8'))
+  assert.deepEqual(manifest.content_scripts.map((s: {world: string}) => s.world), ['MAIN', 'ISOLATED'])
+  for (const script of manifest.content_scripts) {
+    assert.deepEqual(script.matches, ['https://www.bitget.com/futures/usdt/*', 'https://www.bitget.com/trade-swap/usdt/*'])
+  }
+})
+
+test('trade-swap exige el ticker de Last Price y la ruta del mismo contrato', () => {
+  const path = '/trade-swap/usdt/BTCUSDT'
+  const ticker = 'FUTURES:BTCUSDT_UMCBL'
+  const feed = { name:'BTCUSDT', exchange:'Bitget', description:'BTCUSDT Perpetual Last price',
+    type:'futures', pricescale:10, minmov:1, ticker }
+  assert.ok(compatible(path,ticker,feed))
+  for (const other of ['FUTURES_MARK_PRICE:BTCUSDT_UMCBL','FUTURES_INDEX_PRICE:BTCUSDT_UMCBL','BTCUSDT']) {
+    assert.ok(!compatible(path,other,{...feed,ticker:other}))
+    assert.ok(!compatible(path,ticker,{...feed,ticker:other}))
+  }
+  for (const other of ['/trade-swap/usdt/ETHUSDT','/trade-swap/usdc/BTCUSDT','/spot/usdt/BTCUSDT','/futures/usdt/BTCUSDT']) {
+    assert.ok(!compatible(other,ticker,feed))
+  }
 })
 
 test('actualiza en sitio, resiste refrescos y solo retira su instancia', async () => {
