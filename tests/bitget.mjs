@@ -15,15 +15,15 @@ const profile = await mkdtemp(resolve(tmpdir(),'bitget-levels-'))
 let ctx, page, box, frame
 async function launch() {
   ctx = await chromium.launchPersistentContext(profile, {
-  ...(browser ? { executablePath: browser } : { channel: 'chromium' }),
-  headless: true, chromiumSandbox: true, locale: 'en-US',
-  viewport: { width: 1700, height: 1050 }, deviceScaleFactor: 1,
-  args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir]
-})
-page = ctx.pages()[0]
-box = page.locator('iframe[title="Financial Chart"]')
-frame = box.contentFrame()
-page.setDefaultTimeout(8000)
+    ...(browser ? { executablePath: browser } : { channel: 'chromium' }),
+    headless: true, chromiumSandbox: true, locale: 'en-US',
+    viewport: { width: 1700, height: 1050 }, deviceScaleFactor: 1,
+    args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir]
+  })
+  page = ctx.pages()[0]
+  box = page.locator('iframe[title="Financial Chart"]')
+  frame = box.contentFrame()
+  page.setDefaultTimeout(8000)
 }
 const btc = 'BTCUSDT'
 const eth = 'ETHUSDT'
@@ -36,7 +36,10 @@ async function ready(symbol) {
       const c = api.activeChart()
       return c.symbolExt().name === s && c.dataReady()
     } catch { return false }
-  }, {s: symbol, swap}, { timeout: 30000 })
+  }, {s: symbol, swap}, { timeout: 60000 }).catch(async error => {
+    console.error('Sin datos del gráfico',symbol,'marcos',await box.count(), 'estado',await chart().catch(()=>null))
+    throw error
+  })
   await wait(1600)
 }
 
@@ -181,6 +184,12 @@ async function run() {
     assert.match(await read('#error'),/positivo/)
     await click('#cancel')
     await verify()
+    await click(row(1)+'[data-action=edit]')
+    const tick = Number((price + 0.1).toFixed(1))
+    await fill('#price',tick)
+    await save()
+    expected.set('Referencia',entry(tick))
+    assert.equal((await check()).find(s=>s.label === 'Referencia').id,first)
     await click(row(1)+'[data-action=edit]')
     await fill('#name','Resistencia')
     await fill('#price',higher)
@@ -352,19 +361,20 @@ async function matrix(price,gap) {
     await check()
   }
   // Bitget's expand control is immediately to the right of TradingView.
-  const expand = async () => {
-    const rect = await box.boundingBox()
-    const control = await page.evaluateHandle(({x,y})=>document.elementFromPoint(x,y)?.closest('svg'),
-      {x:rect.x+rect.width-18,y:rect.y-16})
-    const svg = control.asElement()
-    assert.ok(svg && await svg.evaluate(el=>el.parentElement.textContent.trim()==='' && !!el.querySelector('path')))
+  const expand = async prefix => {
+    const dropdown = page.locator('.bit-dropdown-trigger').getByText('TradingView',{exact:true}).locator('..')
+    const svg = page.locator('svg:visible:has(path[d^="' + prefix + '"])')
+    await svg.scrollIntoViewIfNeeded()
+    const menu = await dropdown.boundingBox(), icon = await svg.boundingBox()
+    assert.ok(Math.abs(menu.y-icon.y)<10 && Math.abs(menu.x+menu.width-icon.x)<20)
     await svg.click()
+    await page.mouse.move(10,10)
     await wait(800)
     await check()
   }
-  await expand()
+  await expand('M10.004 11.996')
   assert.ok((await box.boundingBox()).height > bounds.height)
-  await expand()
+  await expand('M16 6.001')
   assert.equal((await box.boundingBox()).height,bounds.height)
   await box.evaluate(el=>el.requestFullscreen())
   await wait(600)

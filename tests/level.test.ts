@@ -272,3 +272,34 @@ test('MAIN comparte sondeo y libera suscripciones al cambiar de marco, suspender
   assert.deepEqual([...next.listeners.values()],[3])
   assert.equal(next.shapes.size,13)
 })
+
+test('una regla visible cambia de periodo sin sustituir el dibujo ni alterar la manual coincidente', async () => {
+  const { defaults, drawings, readValues } = await import('../src/model.ts')
+  const { send, shapes } = fixture()
+  const p = defaults()
+  const values = (period: string, price: string) => readValues({ version:1, revision:1, values:{PDH:{period,price}} })
+  const manual = line()
+  await send(1,[manual,...drawings(p,values('2026-12-10',manual.price))])
+  const rule = shapes.get('2')
+  await send(2,[manual,...drawings(p,values('2026-12-11','48000.1'))])
+  assert.equal(shapes.get('2'),rule)
+  assert.equal(rule.price,48000.1)
+  assert.equal(rule.writes,1)
+  assert.equal(shapes.get('1').writes,0)
+  assert.equal(shapes.get('1').price,47850.1)
+})
+
+test('una retirada fallida conserva la referencia y permite reintentar sin afectar a otra línea', async () => {
+  const { target, shapes, send } = fixture()
+  const b = line('m-b')
+  await send(1,[line(),b])
+  const remove = target.chart.removeEntity
+  target.chart.removeEntity = () => { throw Error('sin acceso') }
+  await send(2,[b])
+  assert.ok((await send(3,[b])).cleanup)
+  target.chart.removeEntity = remove
+  await send(4,[b])
+  assert.deepEqual([...shapes.keys()],['manual','2'])
+  assert.equal(shapes.get('2').writes,0)
+  assert.ok(!(await send(5,[b])).cleanup)
+})
